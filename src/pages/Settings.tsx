@@ -8,7 +8,7 @@ import { truncateAddress } from '../utils/format'
 
 function Settings() {
   const { address, chain, disconnect, ensName } = useWallet()
-  const [anthropicKey, setAnthropicKey] = useState('')
+  const [openAIKey, setOpenAIKey] = useState('')
   const [polymarketKey, setPolymarketKey] = useState('')
   const [preferredChain, setPreferredChain] = useState<'base' | 'polygon'>('base')
   const [slippage, setSlippage] = useState('0.5')
@@ -18,7 +18,7 @@ function Settings() {
   const [webhookUrl, setWebhookUrl] = useState('')
 
   useEffect(() => {
-    setAnthropicKey(localStorage.getItem(LOCAL_STORAGE_KEYS.anthropic) ?? '')
+    setOpenAIKey(localStorage.getItem('ps_openai_key') ?? '')
     setPolymarketKey(localStorage.getItem(LOCAL_STORAGE_KEYS.polymarket) ?? '')
     try {
       const raw = localStorage.getItem(LOCAL_STORAGE_KEYS.settings)
@@ -66,11 +66,11 @@ function Settings() {
 
         <section className="panel flex flex-col gap-4">
           <h3 className="font-semibold tracking-tight text-white">API Keys</h3>
-          <input className="field-base" onChange={(event) => setAnthropicKey(event.target.value)} placeholder="Anthropic API Key" type="password" value={anthropicKey} />
+          <input className="field-base" onChange={(event) => setOpenAIKey(event.target.value)} placeholder="OpenAI API Key" type="password" value={openAIKey} />
           <input className="field-base" onChange={(event) => setPolymarketKey(event.target.value)} placeholder="Polymarket API Key" type="password" value={polymarketKey} />
           <MonoButton
             onClick={() => {
-              localStorage.setItem(LOCAL_STORAGE_KEYS.anthropic, anthropicKey)
+              localStorage.setItem('ps_openai_key', openAIKey)
               localStorage.setItem(LOCAL_STORAGE_KEYS.polymarket, polymarketKey)
               localStorage.setItem(LOCAL_STORAGE_KEYS.settings, JSON.stringify({
                 preferredChain,
@@ -106,7 +106,7 @@ function Settings() {
             <input checked={notifyOnly} onChange={(event) => setNotifyOnly(event.target.checked)} type="checkbox" />
             Alert me when policy triggers (no auto-execute)
           </label>
-          <input className="field-base" onChange={(event) => setWebhookUrl(event.target.value)} placeholder="Webhook URL (placeholder)" value={webhookUrl} />
+          <input className="field-base" onChange={(event) => setWebhookUrl(event.target.value)} placeholder="Webhook URL" value={webhookUrl} />
         </section>
       </div>
     </div>

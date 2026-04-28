@@ -1,64 +1,122 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import AuditEntryRow from '../components/audit/AuditEntry'
 import AuditTimeline from '../components/audit/AuditTimeline'
 import ReplayPanel from '../components/audit/ReplayPanel'
-import StatusPill from '../components/shared/StatusPill'
-import { useAgentRun } from '../hooks/useAgentRun'
-import { useAuditLog } from '../hooks/useAuditLog'
+import EmptyState from '../components/shared/EmptyState'
+import SectionHeader from '../components/shared/SectionHeader'
+import useAuditStore from '../store/auditStore'
+
+type OutcomeFilter = 'all' | 'executed' | 'skipped' | 'aborted'
 
 function Audit() {
+  const entries = useAuditStore((state) => state.entries)
+  const { runId: urlRunId } = useParams<{ runId?: string }>()
   const navigate = useNavigate()
-  const { runId } = useParams()
-  const [filter, setFilter] = useState<'all' | 'executed' | 'skipped' | 'aborted'>('all')
-  const { entries } = useAuditLog()
-  const { runs } = useAgentRun()
+  const [selectedId, setSelectedId] = useState<string | null>(
+    urlRunId
+      ? entries.find((entry) => entry.runId === urlRunId)?.id ?? null
+      : entries[0]?.id ?? null
+  )
+  const [filterOutcome, setFilterOutcome] = useState<OutcomeFilter>('all')
 
-  const filtered = useMemo(() => {
-    if (filter === 'all') return entries
-    return entries.filter((entry) => entry.outcome === filter)
-  }, [entries, filter])
+  useEffect(() => {
+    if (urlRunId) {
+      setSelectedId(entries.find((entry) => entry.runId === urlRunId)?.id ?? null)
+    } else if (!selectedId && entries[0]) {
+      setSelectedId(entries[0].id)
+    }
+  }, [entries, selectedId, urlRunId])
 
-  const selected = filtered.find((entry) => entry.runId === runId) ?? filtered[0]
-  const run = runs.find((item) => item.id === selected?.runId)
+  const filteredEntries = useMemo(
+    () => filterOutcome === 'all'
+      ? entries
+      : entries.filter((entry) => entry.outcome === filterOutcome),
+    [entries, filterOutcome]
+  )
+  const selectedEntry = entries.find((entry) => entry.id === selectedId) ?? null
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
-      <aside className="panel flex flex-col gap-4">
-        <div className="flex gap-2">
-          {(['all', 'executed', 'skipped', 'aborted'] as const).map((tab) => (
-            <button
-              key={tab}
-              className={`rounded-xl px-3 py-2 text-sm ${filter === tab ? 'bg-white text-black' : 'bg-black text-zinc-400'}`}
-              onClick={() => setFilter(tab)}
-              type="button"
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-        {filtered.map((entry) => (
-          <button
-            key={entry.id}
-            className="rounded-xl border border-zinc-800 bg-black p-4 text-left"
-            onClick={() => navigate(`/audit/${entry.runId}`)}
-            type="button"
-          >
-            <p className="font-medium text-white">{entry.policyName}</p>
-            <p className="mt-1 text-sm text-zinc-500">{new Date(entry.timestamp).toLocaleString()}</p>
-            <div className="mt-3">
-              <StatusPill label={entry.outcome} variant={entry.outcome === 'executed' ? 'active' : 'warning'} />
-            </div>
-          </button>
-        ))}
-      </aside>
+    <div className="flex h-[calc(100vh-56px)] gap-0">
+      <div className="flex w-80 shrink-0 flex-col overflow-hidden border-r border-[#1a1a1a]">
+        <div className="flex flex-col gap-3 border-b border-[#1a1a1a] px-4 pb-3 pt-5">
+          <SectionHeader text="Audit Trail" />
 
-      <section className="flex flex-col gap-6">
-        <div className="panel">
-          <h2 className="font-semibold tracking-tight text-white">{selected?.policyName ?? 'No audit entries yet'}</h2>
+          <div className="flex gap-1">
+            {(['all', 'executed', 'skipped', 'aborted'] as const).map((filter) => (
+              <button
+                className={`rounded-lg px-2.5 py-1 text-[10px] font-medium capitalize transition-colors ${
+                  filterOutcome === filter
+                    ? 'bg-white text-black'
+                    : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300'
+                }`}
+                key={filter}
+                onClick={() => setFilterOutcome(filter)}
+                type="button"
+              >
+                {filter}
+              </button>
+            ))}
+          </div>
         </div>
-        <AuditTimeline entry={selected} run={run} />
-        <ReplayPanel entry={selected} />
-      </section>
+
+        <div className="flex-1 overflow-y-auto">
+          {filteredEntries.length === 0 ? (
+            <div className="px-4 py-8">
+              <EmptyState text="No runs yet. Trigger a policy to see results." />
+            </div>
+          ) : (
+            filteredEntries.map((entry) => (
+              <AuditEntryRow
+                entry={entry}
+                isSelected={entry.id === selectedId}
+                key={entry.id}
+                onClick={() => {
+                  setSelectedId(entry.id)
+                  navigate(`/audit/${entry.runId}`, { replace: true })
+                }}
+              />
+            ))
+          )}
+        </div>
+
+        <div className="border-t border-[#1a1a1a] px-4 py-3">
+          <span className="text-[10px] text-zinc-700">
+            {filteredEntries.length} run{filteredEntries.length !== 1 ? 's' : ''}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-0 overflow-y-auto p-6">
+        {!selectedEntry ? (
+          <div className="flex h-64 items-center justify-center">
+            <EmptyState text="Select a run from the sidebar." />
+          </div>
+        ) : (
+          <>
+            <div className="mb-6 flex items-center justify-between">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-base font-semibold text-white">
+                  {selectedEntry.policyName}
+                </h2>
+                <span className="font-mono text-xs text-zinc-500">
+                  Run ID: {selectedEntry.runId}
+                </span>
+              </div>
+              <span className={`rounded-full border px-3 py-1 text-[10px] ${
+                selectedEntry.outcome === 'executed'
+                  ? 'border-white/20 bg-white/10 text-white'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+              }`}>
+                {selectedEntry.outcome.charAt(0).toUpperCase() + selectedEntry.outcome.slice(1)}
+              </span>
+            </div>
+
+            <AuditTimeline entry={selectedEntry} />
+            <ReplayPanel entry={selectedEntry} />
+          </>
+        )}
+      </div>
     </div>
   )
 }

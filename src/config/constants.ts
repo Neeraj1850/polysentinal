@@ -1,21 +1,13 @@
 export const POLYMARKET_CLOB_URL = 'https://clob.polymarket.com'
 export const POLYMARKET_GAMMA_URL = 'https://gamma-api.polymarket.com'
-export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages'
-export const ANTHROPIC_MODEL = 'claude-sonnet-4-20250514'
-
 export const LOCAL_STORAGE_KEYS = {
-  anthropic: 'ps_anthropic_key',
+  openai: 'ps_openai_key',
   polymarket: 'ps_polymarket_key',
   policies: 'ps_policies',
   agentRuns: 'ps_agent_runs',
   audit: 'ps_audit',
   settings: 'ps_settings'
 } as const
-
-export const PRESEEDED_QUERIES = [
-  'Will the Fed cut rates by July 2025?',
-  'Will BTC reach $100k by end of 2025?'
-] as const
 
 export const DEFAULT_SLIPPAGE = 0.5
 

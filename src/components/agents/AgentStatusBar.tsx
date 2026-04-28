@@ -1,25 +1,34 @@
-import type { AgentRun } from '../../types/agent'
+import type { AgentRole, AgentStatus } from '../../types/agent'
 import LoadingDots from '../shared/LoadingDots'
 
 interface AgentStatusBarProps {
-  run: AgentRun
+  role: AgentRole
+  status: AgentStatus
+  label: string
 }
 
-function AgentStatusBar({ run }: AgentStatusBarProps) {
-  const statuses = [
-    { label: 'Research', active: run.messages.some((message) => message.role === 'research') },
-    { label: 'Risk', active: run.messages.some((message) => message.role === 'risk') },
-    { label: 'Execution', active: run.messages.some((message) => message.role === 'execution') }
-  ]
+const STATUS_COPY: Record<AgentStatus, string> = {
+  idle: '',
+  thinking: 'Analyzing...',
+  done: 'Complete',
+  error: 'Error'
+}
 
+function AgentStatusBar({ status, label }: AgentStatusBarProps) {
   return (
-    <div className="panel flex flex-wrap items-center gap-3">
-      {statuses.map((status) => (
-        <div key={status.label} className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-black px-3 py-2">
-          <span className="text-sm text-white">{status.label}</span>
-          {status.active && run.status !== 'complete' ? <LoadingDots /> : null}
-        </div>
-      ))}
+    <div className="mb-3 flex items-center justify-between border-b border-[#1a1a1a] pb-3">
+      <span className="text-xs font-semibold uppercase tracking-widest text-zinc-300">
+        {label}
+      </span>
+      <div className="flex items-center gap-2">
+        {status === 'thinking' ? <LoadingDots /> : null}
+        <span className="text-[10px] text-zinc-500">
+          {STATUS_COPY[status]}
+        </span>
+        {status === 'done' ? (
+          <span className="text-[10px] text-white/50">✓</span>
+        ) : null}
+      </div>
     </div>
   )
 }

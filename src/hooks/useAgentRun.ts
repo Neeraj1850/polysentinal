@@ -1,168 +1,188 @@
-import { useCallback } from 'react'
-import { useWalletClient } from 'wagmi'
+import { useEffect, useRef } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import useAgentStore from '../store/agentStore'
+import useAuditStore from '../store/auditStore'
+import usePolicyStore from '../store/policyStore'
+import { startAgentRun } from '../agents/orchestrator'
 import { buildSwapCalldata } from '../api/uniswap'
-import { orchestrateRun } from '../agents/orchestrator'
-import { LOCAL_STORAGE_KEYS, TOKEN_LIST } from '../config/constants'
-import { useAgentStore } from '../store/agentStore'
-import { useAuditStore } from '../store/auditStore'
-import type { AgentRun } from '../types/agent'
-import type { SignalSnapshot } from '../types/audit'
-import type { Policy } from '../types/policy'
+import type { AuditEntry } from '../types/audit'
 import type { TxReceipt } from '../types/execution'
 
-function readExecutionSettings() {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEYS.settings)
-    const parsed = raw ? (JSON.parse(raw) as { slippage?: number; tokenOut?: keyof typeof TOKEN_LIST.base }) : null
-    return {
-      slippage: Number(parsed?.slippage) || 0.5,
-      defaultTokenOut: TOKEN_LIST.base[parsed?.tokenOut ?? 'USDC']?.address ?? TOKEN_LIST.base.USDC.address
-    }
-  } catch {
-    return {
-      slippage: 0.5,
-      defaultTokenOut: TOKEN_LIST.base.USDC.address
-    }
-  }
+type EthereumProvider = {
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>
 }
 
-function syntheticReceipt(gasUsed: string): TxReceipt {
-  return {
-    hash: `0x${crypto.randomUUID().replaceAll('-', '')}`,
-    blockNumber: 0,
-    gasUsed,
-    status: 'success',
-    explorerUrl: 'https://basescan.org'
-  }
+function getProvider(): EthereumProvider {
+  const provider = (window as unknown as { ethereum?: EthereumProvider }).ethereum
+  if (!provider) throw new Error('Wallet provider not found')
+  return provider
 }
 
-export function useAgentRun() {
+async function getConnectedAccount(provider: EthereumProvider): Promise<string> {
+  const accounts = await provider.request({ method: 'eth_requestAccounts' })
+  if (!Array.isArray(accounts) || typeof accounts[0] !== 'string') {
+    throw new Error('Please connect your wallet')
+  }
+  return accounts[0]
+}
+
+async function waitForReceipt(provider: EthereumProvider, hash: string): Promise<TxReceipt> {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const receipt = await provider.request({
+      method: 'eth_getTransactionReceipt',
+      params: [hash]
+    }) as Record<string, string> | null
+
+    if (receipt) {
+      return {
+        hash,
+        blockNumber: Number(BigInt(receipt.blockNumber)),
+        gasUsed: BigInt(receipt.gasUsed).toString(),
+        status: receipt.status === '0x1' ? 'success' : 'reverted',
+        explorerUrl: `https://basescan.org/tx/${hash}`
+      }
+    }
+
+    await new Promise((resolve) => window.setTimeout(resolve, 2_000))
+  }
+
+  throw new Error('Timed out waiting for transaction receipt')
+}
+
+export default function useAgentRun(runId = '') {
+  const { runId: routeRunId } = useParams<{ runId: string }>()
   const currentRun = useAgentStore((state) => state.currentRun)
   const runs = useAgentStore((state) => state.runs)
-  const startRun = useAgentStore((state) => state.startRun)
-  const setStatus = useAgentStore((state) => state.setStatus)
+  const abortRun = useAgentStore((state) => state.abortRun)
   const completeRun = useAgentStore((state) => state.completeRun)
-  const addAuditEntry = useAuditStore((state) => state.addEntry)
-  const { data: walletClient } = useWalletClient()
+  const addEntry = useAuditStore((state) => state.addEntry)
+  const policies = usePolicyStore((state) => state.policies)
+  const navigate = useNavigate()
+  const hasStarted = useRef(false)
+  const resolvedRunId = runId || routeRunId || ''
+  const run = runs.find((item) => item.id === resolvedRunId) ?? (currentRun?.id === resolvedRunId ? currentRun : null)
 
-  const beginRun = useCallback(async (policy: Policy, signal: SignalSnapshot) => {
-    const run: AgentRun = {
-      id: crypto.randomUUID(),
-      policyId: policy.id,
-      triggeredAt: Date.now(),
-      signal,
-      messages: [],
-      status: 'running'
-    }
-    startRun(run)
-    void orchestrateRun(run, policy)
-    return run.id
-  }, [startRun])
+  useEffect(() => {
+    if (!resolvedRunId || hasStarted.current) return
+    hasStarted.current = true
 
-  const approveRun = useCallback(async (run: AgentRun, policy: Policy, recipient?: string) => {
-    const action = run.verdict?.recommendedAction ?? policy.action
+    const existingRun = useAgentStore.getState().runs.find((run) => run.id === resolvedRunId)
+    if (existingRun) return
 
-    if (action === 'alert_only') {
-      completeRun(run.id)
-      addAuditEntry({
-        id: crypto.randomUUID(),
-        runId: run.id,
-        policyId: policy.id,
-        policyName: policy.name,
-        timestamp: Date.now(),
-        signal: run.signal,
-        agentVerdict: run.verdict!,
-        simulation: run.simulation,
-        outcome: 'skipped'
-      })
-      return undefined
+    const policyId = sessionStorage.getItem(`ps_pending_policy_${resolvedRunId}`)
+    if (!policyId) {
+      navigate('/')
+      return
     }
 
-    if (action === 'pause_strategy') {
-      completeRun(run.id)
-      addAuditEntry({
-        id: crypto.randomUUID(),
-        runId: run.id,
-        policyId: policy.id,
-        policyName: policy.name,
-        timestamp: Date.now(),
-        signal: run.signal,
-        agentVerdict: run.verdict!,
-        simulation: run.simulation,
-        outcome: 'executed'
-      })
-      return undefined
-    }
+    startAgentRun(policyId, resolvedRunId).catch(console.error)
+  }, [navigate, resolvedRunId])
 
-    if (!run.simulation) return undefined
-    setStatus(run.id, 'executing')
-    const { slippage, defaultTokenOut } = readExecutionSettings()
-    const tokenOut = policy.tokenOut ?? defaultTokenOut
-    const plan = buildSwapCalldata(
-      { ...run.simulation, tokenOut, slippage },
-      slippage,
-      recipient ?? walletClient?.account.address ?? TOKEN_LIST.base.ETH.address
-    )
+  async function handleApprove() {
+    const activeRun = useAgentStore.getState().runs.find((item) => item.id === resolvedRunId) ?? currentRun
+    if (!activeRun?.verdict) return
 
-    let receipt: TxReceipt
+    useAgentStore.getState().setRunStatus(resolvedRunId, 'executing')
+
     try {
-      if (walletClient) {
-        const hash = await walletClient.sendTransaction({
-          account: walletClient.account,
-          data: plan.data as `0x${string}`,
-          to: plan.to as `0x${string}`,
-          value: BigInt(plan.value)
+      let txReceipt: TxReceipt | undefined
+
+      if (activeRun.simulation) {
+        const provider = getProvider()
+        const account = await getConnectedAccount(provider)
+        const txPlan = await buildSwapCalldata(activeRun.simulation, account)
+        const hash = await provider.request({
+          method: 'eth_sendTransaction',
+          params: [{
+            from: account,
+            to: txPlan.to,
+            data: txPlan.data,
+            value: txPlan.value,
+            chainId: `0x${txPlan.chainId.toString(16)}`
+          }]
         })
-        receipt = {
-          hash,
-          blockNumber: 0,
-          gasUsed: run.simulation.estimatedGas,
-          status: 'success',
-          explorerUrl: `https://basescan.org/tx/${hash}`
-        }
-      } else {
-        receipt = syntheticReceipt(run.simulation.estimatedGas)
+
+        if (typeof hash !== 'string') throw new Error('Wallet did not return a transaction hash')
+        txReceipt = await waitForReceipt(provider, hash)
       }
-    } catch {
-      receipt = syntheticReceipt(run.simulation.estimatedGas)
+
+      completeRun(resolvedRunId)
+
+      const policy = policies.find((item) => item.id === activeRun.policyId)
+      const entry: AuditEntry = {
+        id: `audit-${Date.now()}`,
+        runId: resolvedRunId,
+        policyId: activeRun.policyId,
+        policyName: policy?.name ?? 'Unknown Policy',
+        timestamp: Date.now(),
+        signal: activeRun.signal,
+        agentVerdict: activeRun.verdict,
+        simulation: activeRun.simulation,
+        txReceipt,
+        outcome: txReceipt ? (txReceipt.status === 'success' ? 'executed' : 'aborted') : 'skipped'
+      }
+      addEntry(entry)
+      navigate('/audit')
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message === 'Wallet provider not found' || error.message === 'Please connect your wallet')
+      ) {
+        useAgentStore.getState().setRunStatus(resolvedRunId, 'awaiting_approval')
+        throw new Error('Please connect your wallet')
+      }
+
+      useAgentStore.getState().setRunStatus(resolvedRunId, 'aborted')
+      const policy = policies.find((item) => item.id === activeRun.policyId)
+      const entry: AuditEntry = {
+        id: `audit-${Date.now()}`,
+        runId: resolvedRunId,
+        policyId: activeRun.policyId,
+        policyName: policy?.name ?? 'Unknown Policy',
+        timestamp: Date.now(),
+        signal: activeRun.signal,
+        agentVerdict: {
+          ...activeRun.verdict,
+          shouldAct: false,
+          reasoning: error instanceof Error ? error.message : 'Execution failed.'
+        },
+        simulation: activeRun.simulation,
+        outcome: 'aborted'
+      }
+      addEntry(entry)
+      navigate('/audit')
+      throw error
     }
+  }
 
-    completeRun(run.id, receipt)
-    addAuditEntry({
-      id: crypto.randomUUID(),
-      runId: run.id,
-      policyId: policy.id,
-      policyName: policy.name,
-      timestamp: Date.now(),
-      signal: run.signal,
-      agentVerdict: run.verdict!,
-      simulation: run.simulation,
-      txReceipt: receipt,
-      outcome: 'executed'
-    })
-    return receipt
-  }, [addAuditEntry, completeRun, setStatus, walletClient])
+  function handleAbort() {
+    const activeRun = useAgentStore.getState().runs.find((item) => item.id === resolvedRunId) ?? currentRun
+    if (!activeRun) return
 
-  const abortRun = useCallback((run: AgentRun, policy: Policy, outcome: 'aborted' | 'skipped' = 'aborted') => {
-    setStatus(run.id, 'aborted')
-    addAuditEntry({
-      id: crypto.randomUUID(),
-      runId: run.id,
-      policyId: policy.id,
-      policyName: policy.name,
+    abortRun(resolvedRunId)
+    const policy = policies.find((item) => item.id === activeRun.policyId)
+    const entry: AuditEntry = {
+      id: `audit-${Date.now()}`,
+      runId: resolvedRunId,
+      policyId: activeRun.policyId ?? '',
+      policyName: policy?.name ?? 'Unknown Policy',
       timestamp: Date.now(),
-      signal: run.signal,
-      agentVerdict: run.verdict ?? {
+      signal: activeRun.signal,
+      agentVerdict: activeRun.verdict ?? {
         shouldAct: false,
         confidence: 0,
-        reasoning: 'Run was aborted before approval.',
-        recommendedAction: policy.action,
+        reasoning: 'Aborted by user.',
+        recommendedAction: 'alert_only',
         urgency: 'low'
       },
-      simulation: run.simulation,
-      outcome
-    })
-  }, [addAuditEntry, setStatus])
+      simulation: activeRun.simulation,
+      outcome: 'aborted'
+    }
+    addEntry(entry)
+    navigate('/audit')
+  }
 
-  return { currentRun, runs, beginRun, approveRun, abortRun }
+  return { run, runs, handleApprove, handleAbort }
 }
+
+export { useAgentRun }

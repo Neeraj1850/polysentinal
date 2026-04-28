@@ -2,13 +2,14 @@ import { ConnectKitButton } from 'connectkit'
 import { useLocation } from 'react-router-dom'
 import StatusPill from '../shared/StatusPill'
 import { useWallet } from '../../hooks/useWallet'
+import { truncateAddress } from '../../utils/format'
 
 function TopBar() {
   const location = useLocation()
-  const { isConnected, chain } = useWallet()
+  const { address, isConnected, chain } = useWallet()
 
   return (
-    <header className="fixed left-0 right-0 top-0 z-20 flex h-[56px] items-center justify-between border-b border-border bg-black/95 px-4 backdrop-blur md:left-[220px] md:px-6">
+    <header className="fixed left-0 right-0 top-0 z-20 flex h-[56px] items-center justify-between border-b border-zinc-800 bg-black/95 px-4 backdrop-blur md:left-[220px] md:px-6">
       <div className="flex items-center gap-3">
         <StatusPill
           label={isConnected ? `Connected · ${chain?.name ?? 'Unknown chain'}` : 'Wallet disconnected'}
@@ -25,7 +26,9 @@ function TopBar() {
             onClick={show}
             type="button"
           >
-            {connected ? 'Wallet Connected' : 'Connect Wallet'}
+            {connected && address
+              ? `${truncateAddress(address)} · ${chain?.name ?? 'Unknown chain'}`
+              : 'Connect Wallet'}
           </button>
         )}
       </ConnectKitButton.Custom>

@@ -1,6 +1,21 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+const polymarketProxy = {
+  '/api/polymarket-gamma': {
+    target: 'https://gamma-api.polymarket.com',
+    changeOrigin: true,
+    secure: true,
+    rewrite: (path: string) => path.replace(/^\/api\/polymarket-gamma/, '')
+  },
+  '/api/polymarket-clob': {
+    target: 'https://clob.polymarket.com',
+    changeOrigin: true,
+    secure: true,
+    rewrite: (path: string) => path.replace(/^\/api\/polymarket-clob/, '')
+  }
+}
+
 export default defineConfig({
   plugins: [react()],
   build: {
@@ -17,6 +32,11 @@ export default defineConfig({
     }
   },
   server: {
-    port: 4173
+    port: 4173,
+    proxy: polymarketProxy
+  },
+  preview: {
+    port: 4173,
+    proxy: polymarketProxy
   }
 })

@@ -6,11 +6,11 @@
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-zinc-800;
   }
 
   body {
-    @apply bg-black font-sans text-sm font-normal leading-relaxed text-foreground antialiased;
+    @apply bg-black font-sans text-sm font-normal leading-relaxed text-zinc-100 antialiased;
   }
 
   button,
@@ -23,10 +23,20 @@
 
 @layer components {
   .panel {
-    @apply rounded-xl border border-border bg-surface p-5 shadow-card;
+    @apply rounded-xl border border-zinc-800 bg-black p-5;
   }
 
   .field-base {
     @apply w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-white;
   }
+}
+
+/* Hide scrollbar utility */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }

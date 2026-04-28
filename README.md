@@ -1,6 +1,6 @@
 # PolySentinel
 
-PolySentinel is an AI risk desk for onchain capital. It turns prediction markets into an early-warning system for wallets, treasuries, and agents, then routes the response through a research agent, risk agent, and execution agent before offering a safe rebalance path onchain.
+PolySentinel is an AI risk desk for onchain capital. It turns live Polymarket prediction markets into an early-warning system for wallets, treasuries, and agents, then routes policy breaches through research, risk, and execution agents before sending real onchain transactions.
 
 ## Stack
 
@@ -10,19 +10,10 @@ PolySentinel is an AI risk desk for onchain capital. It turns prediction markets
 - TanStack Query v5 for server data
 - Wagmi v2 + Viem for wallet and transaction flows
 - ConnectKit for wallet UX
-- Claude Sonnet 4 integration with deterministic fallback streaming
-- Polymarket market discovery and fallback mock data
-- Uniswap-style quote simulation helpers
-- Recharts for sparklines and replay visuals
-
-## Current demo path
-
-1. Open the dashboard and view the seeded watchlist.
-2. Create a policy on `/policies` using plain English.
-3. Return to `/` and click `Simulate Trigger`.
-4. Review the agent debate on `/run/:runId`.
-5. Approve the simulated transaction.
-6. Inspect the completed audit trail on `/audit/:runId`.
+- OpenAI API for policy parsing and agent analysis
+- Polymarket Gamma and CLOB APIs for market discovery, odds, and history
+- Uniswap v3 QuoterV2 and SwapRouter02 on Base for live quotes and execution calldata
+- Recharts for odds charts and audit replay visuals
 
 ## Commands
 
@@ -34,22 +25,25 @@ npm run build
 npm run preview
 ```
 
-## Notes on data sources
+## Data Sources
 
-- Market discovery currently uses Polymarket discovery endpoints with graceful mock fallback when network calls fail.
-- Order-book and price history helpers are stubbed for hackathon reliability.
-- Claude parsing and agent streaming work with a locally stored Anthropic API key, but every path also has a deterministic fallback so the demo never blocks on external services.
+- Market browsing uses `https://gamma-api.polymarket.com/events`.
+- Market search uses `https://gamma-api.polymarket.com/markets`.
+- Price refresh and history use `https://clob.polymarket.com`.
+- Agent analysis uses the OpenAI Chat Completions API.
+- Swap quotes use Uniswap v3 QuoterV2 on Base through Alchemy.
+- Approved execution uses the connected wallet through EIP-1193.
 
-## Important local storage keys
+## Required Keys
 
-- `ps_anthropic_key`
+- `VITE_ALCHEMY_API_KEY` in `.env` for Base RPC calls.
+- `ps_openai_key` in localStorage from the Settings page for OpenAI calls.
+- `ps_polymarket_key` in localStorage is optional.
+
+## Local Storage Keys
+
+- `ps_openai_key`
 - `ps_polymarket_key`
 - `ps_policies`
-- `ps_agent_runs`
 - `ps_audit`
-
-## Known gaps
-
-- Connect wallet flow is wired, but execution still falls back to a simulated receipt when no wallet is available.
-- Uniswap quoting is deterministic demo logic right now rather than a live routed quoter integration.
-- The older static prototype files at the repo root (`app.js`, `styles.css`) are still present but unused by the Vite app.
+- `ps_settings`

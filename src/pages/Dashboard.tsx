@@ -1,140 +1,98 @@
-import { useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import MarketBrowser from '../components/dashboard/MarketBrowser'
+import WatchlistPanel from '../components/dashboard/WatchlistPanel'
+import EmptyState from '../components/shared/EmptyState'
 import MonoButton from '../components/shared/MonoButton'
 import SectionHeader from '../components/shared/SectionHeader'
-import WatchlistPanel from '../components/dashboard/WatchlistPanel'
-import PolicyList from '../components/policy/PolicyList'
 import StatusPill from '../components/shared/StatusPill'
-import { useAgentRun } from '../hooks/useAgentRun'
-import { useMarkets } from '../hooks/useMarkets'
-import { usePolicy } from '../hooks/usePolicy'
-import { useAuditLog } from '../hooks/useAuditLog'
-import { formatDateTime } from '../utils/format'
+import useMarkets from '../hooks/useMarkets'
+import useAuditStore from '../store/auditStore'
+import usePolicyStore from '../store/policyStore'
+import { formatRelativeTime } from '../utils/format'
 
 function Dashboard() {
   const navigate = useNavigate()
-  const { watchedMarkets, search, setSearch, searchResults, toggleWatch, simulateTrigger } = useMarkets()
-  const { activePolicies, evaluatePolicies, setPolicyStatus } = usePolicy()
-  const { recentEntries } = useAuditLog()
-  const { beginRun } = useAgentRun()
-  const lastTriggeredKey = useRef<string>('')
+  useMarkets()
+  const policies = usePolicyStore((state) => state.policies)
+  const entries = useAuditStore((state) => state.entries)
 
-  const policyCounts = useMemo(
-    () =>
-      activePolicies.reduce<Record<string, number>>((accumulator, policy) => {
-        accumulator[policy.marketId] = (accumulator[policy.marketId] ?? 0) + 1
-        return accumulator
-      }, {}),
-    [activePolicies]
-  )
-
-  const displayMarkets = search.trim().length > 1 ? searchResults : watchedMarkets
-
-  async function handleSimulateTrigger() {
-    const market = watchedMarkets[0]
-    const policy = activePolicies.find((item) => item.marketId === market?.id)
-    if (!market || !policy) return
-    simulateTrigger(market.id, 0.76)
-    setPolicyStatus(policy.id, 'triggered')
-    const runId = await beginRun(policy, {
-      marketId: market.id,
-      marketTitle: market.title,
-      outcome: policy.outcome,
-      price: 0.76,
-      threshold: policy.threshold,
-      direction: policy.triggerDirection,
-      delta24h: 4
-    })
-    navigate(`/run/${runId}`)
-  }
-
-  useEffect(() => {
-    const triggered = evaluatePolicies(watchedMarkets)[0]
-    if (!triggered) return
-    const key = `${triggered.policy.id}:${Math.round(triggered.price * 1000)}`
-    if (lastTriggeredKey.current === key) return
-    lastTriggeredKey.current = key
-
-    void beginRun(triggered.policy, {
-      marketId: triggered.market.id,
-      marketTitle: triggered.market.title,
-      outcome: triggered.policy.outcome,
-      price: triggered.price,
-      threshold: triggered.policy.threshold,
-      direction: triggered.policy.triggerDirection,
-      delta24h: 4
-    }).then((runId) => navigate(`/run/${runId}`))
-  }, [beginRun, evaluatePolicies, navigate, watchedMarkets])
+  const activePolicies = policies.filter((policy) => policy.status === 'active')
+  const recentEntries = entries.slice(0, 3)
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[3fr_2fr]">
-      <section className="flex flex-col gap-4">
-        <SectionHeader
-          action={
-            watchedMarkets[0] ? (
-              <MonoButton aria-label="Simulate Trigger" onClick={() => void handleSimulateTrigger()}>
-                Simulate Trigger
-              </MonoButton>
-            ) : undefined
-          }
-          description="Search, watch, and monitor live prediction markets."
-          title="Live Watchlist"
-        />
+    <div className="flex min-h-full gap-6">
+      <div className="min-w-0 flex-1">
+        <MarketBrowser />
+      </div>
 
-        <input
-          aria-label="Search Polymarket markets"
-          className="field-base"
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search Polymarket markets"
-          value={search}
-        />
-
-        <WatchlistPanel
-          markets={displayMarkets}
-          onToggleWatch={toggleWatch}
-          policyCounts={policyCounts}
-          watchedIds={watchedMarkets.map((market) => market.id)}
-        />
-      </section>
-
-      <section className="flex flex-col gap-6">
-        <div className="flex flex-col gap-4">
-          <SectionHeader
-            action={
-              <MonoButton aria-label="New Policy" onClick={() => navigate('/policies')}>
-                New Policy
-              </MonoButton>
-            }
-            description="Every active rule attached to your monitored markets."
-            title="Active Policies"
-          />
-          <PolicyList compact policies={activePolicies} />
+      <aside className="flex w-72 shrink-0 flex-col gap-6">
+        <div>
+          <WatchlistPanel />
         </div>
 
-        <div className="flex flex-col gap-4">
-          <SectionHeader title="Recent Activity" />
-          <div className="panel flex flex-col gap-4">
-            {recentEntries.length === 0 ? (
-              <p className="text-zinc-500">No runs yet. Trigger a policy to generate the first audit entry.</p>
-            ) : (
-              recentEntries.map((entry) => (
-                <button
-                  key={entry.id}
-                  className="flex items-center justify-between rounded-xl border border-zinc-800 bg-black px-4 py-3 text-left"
-                  onClick={() => navigate(`/audit/${entry.runId}`)}
-                  type="button"
-                >
-                  <div>
-                    <p className="font-medium text-white">{entry.policyName}</p>
-                    <p className="text-sm text-zinc-500">{formatDateTime(entry.timestamp)}</p>
-                  </div>
-                  <StatusPill label={entry.outcome} variant={entry.outcome === 'executed' ? 'active' : 'warning'} />
-                </button>
-              ))
-            )}
+        <div className="border-t border-[#1a1a1a]" />
+
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <SectionHeader text="Active Policies" />
+            <MonoButton
+              className="px-3 py-1.5 text-xs"
+              onClick={() => navigate('/policies')}
+              variant="primary"
+            >
+              + New
+            </MonoButton>
           </div>
+
+          {activePolicies.length === 0 ? (
+            <EmptyState text="No active policies." />
+          ) : (
+            <div className="flex flex-col">
+              {activePolicies.slice(0, 4).map((policy) => (
+                <div
+                  className="flex items-center justify-between border-b border-[#1a1a1a] py-2.5 last:border-b-0"
+                  key={policy.id}
+                >
+                  <span className="flex-1 truncate pr-2 text-xs text-zinc-300">{policy.name}</span>
+                  <StatusPill
+                    text={`${policy.outcome} ${policy.triggerDirection === 'above' ? '>' : '<'} ${policy.threshold}%`}
+                    variant="muted"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      </section>
+
+        <div className="border-t border-[#1a1a1a]" />
+
+        <div className="flex flex-col gap-3">
+          <SectionHeader text="Recent Activity" />
+          {recentEntries.length === 0 ? (
+            <EmptyState text="No activity yet." />
+          ) : (
+            <div className="flex flex-col">
+              {recentEntries.map((entry) => (
+                <div
+                  className="flex items-center justify-between border-b border-[#1a1a1a] py-2.5 last:border-b-0"
+                  key={entry.id}
+                >
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-xs text-zinc-300">{entry.policyName}</span>
+                    <span className="text-[10px] text-zinc-600">
+                      {formatRelativeTime(entry.timestamp)}
+                    </span>
+                  </div>
+                  <StatusPill
+                    text={entry.outcome.charAt(0).toUpperCase() + entry.outcome.slice(1)}
+                    variant={entry.outcome === 'executed' ? 'active' : 'muted'}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
     </div>
   )
 }

@@ -1,198 +1,344 @@
-import { useMemo, useState } from 'react'
-import MonoButton from '../shared/MonoButton'
-import { TOKEN_LIST } from '../../config/constants'
+import { useCallback, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { searchMarkets } from '../../api/polymarket'
+import useParsePolicyClaude from '../../hooks/useParsePolicyClaude'
+import usePolicyStore from '../../store/policyStore'
 import type { PolymarketEvent } from '../../types/market'
-import type { ActionType } from '../../types/policy'
-import type { ParsedPolicyDraft } from '../../hooks/usePolicy'
+import type { ActionType, ParsedPolicyDraft, Policy } from '../../types/policy'
+import LoadingDots from '../shared/LoadingDots'
+import MonoButton from '../shared/MonoButton'
+import SectionHeader from '../shared/SectionHeader'
 
 interface PolicyBuilderProps {
-  isParsing: boolean
-  onParse: (input: string) => Promise<{ parsed: ParsedPolicyDraft; suggestions: PolymarketEvent[] }>
-  onSave: (payload: {
-    naturalLanguage: string
-    parsed: ParsedPolicyDraft
-    market: PolymarketEvent
-  }) => void
+  onComplete?: () => void
 }
 
-function PolicyBuilder({ isParsing, onParse, onSave }: PolicyBuilderProps) {
-  const [input, setInput] = useState('')
+const ACTION_OPTIONS: Array<{ value: ActionType; title: string; description: string }> = [
+  { value: 'swap_to_stable', title: 'Swap to Stable', description: 'Convert tokens to USDC/USDT' },
+  { value: 'reduce_exposure', title: 'Reduce Exposure', description: 'Decrease position size by X%' },
+  { value: 'alert_only', title: 'Alert Only', description: 'Notify me, no automatic action' },
+  { value: 'pause_strategy', title: 'Pause Strategy', description: 'Halt automated strategies' }
+]
+
+function actionLabel(action: ActionType): string {
+  return ACTION_OPTIONS.find((option) => option.value === action)?.title ?? action
+}
+
+function clampPercent(value: number, min = 0, max = 100): number {
+  return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min))
+}
+
+function PolicyBuilder({ onComplete }: PolicyBuilderProps) {
+  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [naturalLanguage, setNaturalLanguage] = useState('')
   const [draft, setDraft] = useState<ParsedPolicyDraft | null>(null)
-  const [suggestions, setSuggestions] = useState<PolymarketEvent[]>([])
-  const [selectedMarketId, setSelectedMarketId] = useState<string>('')
-  const [step, setStep] = useState<'input' | 'edit' | 'review'>('input')
-  const tokenOptions = Object.values(TOKEN_LIST.base)
-  const selectedMarket = useMemo(() => suggestions.find((market) => market.id === selectedMarketId) ?? suggestions[0], [selectedMarketId, suggestions])
+  const [marketResults, setMarketResults] = useState<PolymarketEvent[]>([])
+  const [selectedMarket, setSelectedMarket] = useState<PolymarketEvent | null>(null)
+  const [isSearchingMarkets, setIsSearchingMarkets] = useState(false)
+  const [editOutcome, setEditOutcome] = useState<'Yes' | 'No'>('Yes')
+  const [editDirection, setEditDirection] = useState<'above' | 'below'>('above')
+  const [editThreshold, setEditThreshold] = useState(75)
+  const [editAction, setEditAction] = useState<ActionType>('alert_only')
+  const [editTokenIn, setEditTokenIn] = useState('ETH')
+  const [editTokenOut, setEditTokenOut] = useState('USDC')
+  const [editAmountPercent, setEditAmountPercent] = useState(50)
+  const [policyName, setPolicyName] = useState('')
+  const { isParsing, error: parseError, parsePolicy } = useParsePolicyClaude()
+  const addPolicy = usePolicyStore((state) => state.addPolicy)
+  const navigate = useNavigate()
 
-  async function handleParse() {
-    const result = await onParse(input)
-    setDraft(result.parsed)
-    setSuggestions(result.suggestions)
-    setSelectedMarketId(result.suggestions[0]?.id ?? '')
-    setStep('edit')
+  const handleParse = useCallback(async () => {
+    const result = await parsePolicy(naturalLanguage)
+    if (!result) return
+
+    setDraft(result)
+    setEditOutcome(result.outcome)
+    setEditDirection(result.triggerDirection)
+    setEditThreshold(result.threshold)
+    setEditAction(result.action)
+    setEditTokenIn(result.tokenIn ?? 'ETH')
+    setEditTokenOut(result.tokenOut ?? 'USDC')
+    setEditAmountPercent(result.amountPercent ?? 50)
+    setPolicyName(naturalLanguage.slice(0, 60))
+    setIsSearchingMarkets(true)
+
+    try {
+      const results = await searchMarkets(result.marketKeywords)
+      setMarketResults(results)
+      setSelectedMarket(results[0] ?? null)
+    } finally {
+      setIsSearchingMarkets(false)
+    }
+
+    setStep(2)
+  }, [naturalLanguage, parsePolicy])
+
+  function handleSave() {
+    if (!selectedMarket) return
+
+    const policy: Policy = {
+      id: `policy-${Date.now()}`,
+      name: policyName,
+      naturalLanguage,
+      marketId: selectedMarket.id,
+      marketTitle: selectedMarket.title,
+      outcome: editOutcome,
+      triggerDirection: editDirection,
+      threshold: editThreshold,
+      action: editAction,
+      tokenIn: editTokenIn || undefined,
+      tokenOut: editTokenOut || undefined,
+      amountPercent: editAmountPercent || undefined,
+      status: 'active',
+      createdAt: Date.now()
+    }
+
+    addPolicy(policy)
+    onComplete?.()
+    navigate('/policies')
   }
 
-  function updateDraft<K extends keyof ParsedPolicyDraft>(key: K, value: ParsedPolicyDraft[K]) {
-    if (!draft) return
-    setDraft({ ...draft, [key]: value })
-  }
+  const usesTokens = editAction === 'swap_to_stable' || editAction === 'reduce_exposure'
 
-  function tokenHint(address?: string): string {
-    if (!address) return 'Leave blank to use the saved defaults from Settings.'
-    const match = tokenOptions.find((token) => token.address.toLowerCase() === address.toLowerCase())
-    return match ? `${match.symbol} · ${match.address}` : 'Custom token address'
-  }
+  if (step === 1) {
+    return (
+      <div className="flex flex-col gap-4">
+        <SectionHeader text="Describe Your Rule" />
 
-  const actionOptions: Array<{ value: ActionType; description: string }> = [
-    { value: 'swap_to_stable', description: 'Swap risk into a stable asset.' },
-    { value: 'reduce_exposure', description: 'Cut a portion of the position.' },
-    { value: 'alert_only', description: 'Notify without executing.' },
-    { value: 'pause_strategy', description: 'Pause the active strategy.' }
-  ]
-
-  return (
-    <div className="panel flex flex-col gap-5">
-      <div className="flex gap-2 text-xs uppercase tracking-[0.2em] text-zinc-500">
-        {['1. Parse', '2. Refine', '3. Review'].map((label, index) => (
-          <span key={label} className={`rounded-full border px-3 py-1 ${index === (step === 'input' ? 0 : step === 'edit' ? 1 : 2) ? 'border-white/20 bg-white/10 text-white' : 'border-zinc-800 text-zinc-500'}`}>
-            {label}
-          </span>
-        ))}
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <label className="text-sm text-zinc-300">Describe your rule in plain English</label>
         <textarea
-          aria-label="Describe your rule in plain English"
-          className="field-base min-h-32"
-          onChange={(event) => setInput(event.target.value)}
-          placeholder="If the odds of a US rate cut in 2025 go above 80%, swap half my ETH into USDC on Base"
-          value={input}
+          className="min-h-[100px] w-full resize-none rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm text-white placeholder-zinc-600 transition-colors focus:border-white focus:outline-none"
+          onChange={(event) => setNaturalLanguage(event.target.value)}
+          placeholder={`Examples:
+• "If Fed cut odds go above 80%, swap 40% of my ETH to USDC"
+• "Alert me if BTC $100k odds drop below 50%"
+• "If Trump win probability exceeds 70%, reduce my exposure by 30%"`}
+          value={naturalLanguage}
         />
-        <MonoButton aria-label="Parse policy" disabled={!input.trim() || isParsing} onClick={handleParse}>
-          {isParsing ? 'Parsing…' : 'Parse Policy'}
+
+        {parseError ? <p className="text-xs text-zinc-400">{parseError}</p> : null}
+
+        <MonoButton disabled={!naturalLanguage.trim() || isParsing} onClick={() => void handleParse()} variant="primary">
+          {isParsing ? <LoadingDots /> : 'Parse Policy →'}
         </MonoButton>
       </div>
+    )
+  }
 
-      {draft && step === 'edit' ? (
-        <div className="grid gap-5">
-          <div className="grid gap-3">
-            <p className="text-sm text-zinc-300">Pick a Polymarket market</p>
-            {suggestions.map((market) => (
+  if (step === 2) {
+    return (
+      <div className="flex flex-col gap-6">
+        {draft?.notes ? (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-xs italic text-zinc-400">
+            <p>{draft.notes}</p>
+            <p className="mt-2 text-zinc-600">Confidence: {Math.round(draft.confidence * 100)}%</p>
+          </div>
+        ) : null}
+
+        <section className="flex flex-col gap-3">
+          <SectionHeader text="Select Market" />
+          {isSearchingMarkets ? (
+            <div className="flex justify-center py-6">
+              <LoadingDots />
+            </div>
+          ) : marketResults.length === 0 ? (
+            <p className="text-sm text-zinc-600">No markets found. Try editing your rule.</p>
+          ) : (
+            marketResults.slice(0, 3).map((market) => {
+              const selected = selectedMarket?.id === market.id
+              const yesOutcome = market.outcomes.find((outcome) => outcome.title === 'Yes')
+
+              return (
+                <button
+                  key={market.id}
+                  className={`cursor-pointer rounded-xl border p-4 text-left text-sm transition-colors ${
+                    selected
+                      ? 'border-white bg-white/5 text-white'
+                      : 'border-zinc-800 text-zinc-400 hover:border-zinc-600'
+                  }`}
+                  onClick={() => setSelectedMarket(market)}
+                  type="button"
+                >
+                  <p className="truncate">{market.title}</p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Yes: {Math.round((yesOutcome?.price ?? 0) * 100)}%
+                  </p>
+                </button>
+              )
+            })
+          )}
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <SectionHeader text="Trigger Condition" />
+          <div className="grid grid-cols-2 gap-2">
+            {(['Yes', 'No'] as const).map((value) => (
               <button
-                key={market.id}
-                aria-label={`Select ${market.title}`}
-                className={`rounded-xl border p-4 text-left ${selectedMarketId === market.id ? 'border-white bg-zinc-900' : 'border-zinc-800 bg-black'}`}
-                onClick={() => setSelectedMarketId(market.id)}
+                key={value}
+                className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
+                  editOutcome === value
+                    ? 'border-white bg-white text-black'
+                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                }`}
+                onClick={() => setEditOutcome(value)}
                 type="button"
               >
-                <p className="font-medium text-white">{market.title}</p>
-                <p className="text-sm text-zinc-500">{market.description}</p>
+                {value}
               </button>
             ))}
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="flex flex-col gap-2">
-              <p className="text-sm text-zinc-300">Outcome</p>
-              <div className="grid grid-cols-2 gap-2">
-                {(['Yes', 'No'] as const).map((value) => (
-                  <button
-                    key={value}
-                    className={`rounded-xl border px-3 py-2 text-sm ${draft.outcome === value ? 'border-white bg-zinc-900 text-white' : 'border-zinc-800 bg-black text-zinc-400'}`}
-                    onClick={() => updateDraft('outcome', value)}
-                    type="button"
-                  >
-                    {value}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <p className="text-sm text-zinc-300">Trigger direction</p>
-              <div className="grid grid-cols-2 gap-2">
-                {(['above', 'below'] as const).map((value) => (
-                  <button
-                    key={value}
-                    className={`rounded-xl border px-3 py-2 text-sm capitalize ${draft.triggerDirection === value ? 'border-white bg-zinc-900 text-white' : 'border-zinc-800 bg-black text-zinc-400'}`}
-                    onClick={() => updateDraft('triggerDirection', value)}
-                    type="button"
-                  >
-                    {value}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="flex flex-col gap-2">
-              <span className="text-sm text-zinc-300">Threshold</span>
-              <input className="field-base" max={100} min={0} onChange={(event) => updateDraft('threshold', Number(event.target.value))} type="number" value={draft.threshold} />
-              <input className="accent-white" max={100} min={0} onChange={(event) => updateDraft('threshold', Number(event.target.value))} type="range" value={draft.threshold} />
-            </label>
-
-            <label className="flex flex-col gap-2">
-              <span className="text-sm text-zinc-300">Amount {draft.amountPercent ?? 30}%</span>
-              <input className="field-base" max={100} min={1} onChange={(event) => updateDraft('amountPercent', Number(event.target.value))} type="number" value={draft.amountPercent ?? 30} />
-              <input className="accent-white" max={100} min={1} onChange={(event) => updateDraft('amountPercent', Number(event.target.value))} type="range" value={draft.amountPercent ?? 30} />
-            </label>
-          </div>
-
-          <div className="grid gap-2">
-            {actionOptions.map((option) => (
-              <label key={option.value} className="flex items-start gap-3 rounded-xl border border-zinc-800 p-4">
-                <input checked={draft.action === option.value} onChange={() => updateDraft('action', option.value)} type="radio" />
-                <div>
-                  <p className="text-white">{option.value.replaceAll('_', ' ')}</p>
-                  <p className="text-sm text-zinc-500">{option.description}</p>
-                </div>
-              </label>
+          <div className="grid grid-cols-2 gap-2">
+            {(['above', 'below'] as const).map((value) => (
+              <button
+                key={value}
+                className={`rounded-lg border px-4 py-2 text-sm capitalize transition-colors ${
+                  editDirection === value
+                    ? 'border-white bg-white text-black'
+                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                }`}
+                onClick={() => setEditDirection(value)}
+                type="button"
+              >
+                {value}
+              </button>
             ))}
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="flex flex-col gap-2">
-              <span className="text-sm text-zinc-300">Token In</span>
-              <input className="field-base" onChange={(event) => updateDraft('tokenIn', event.target.value)} placeholder={TOKEN_LIST.base.ETH.address} value={draft.tokenIn ?? ''} />
-              <p className="text-xs text-zinc-500">{tokenHint(draft.tokenIn)}</p>
-            </label>
-            <label className="flex flex-col gap-2">
-              <span className="text-sm text-zinc-300">Token Out</span>
-              <input className="field-base" onChange={(event) => updateDraft('tokenOut', event.target.value)} placeholder={TOKEN_LIST.base.USDC.address} value={draft.tokenOut ?? ''} />
-              <p className="text-xs text-zinc-500">{tokenHint(draft.tokenOut)}</p>
-            </label>
-          </div>
+          <label className="flex flex-col gap-2">
+            <span className="text-sm text-zinc-400">Threshold (%)</span>
+            <div className="flex items-center gap-3">
+              <input
+                className="w-20 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-center text-sm text-white focus:border-white focus:outline-none"
+                max={100}
+                min={0}
+                onChange={(event) => setEditThreshold(clampPercent(Number(event.target.value)))}
+                type="number"
+                value={editThreshold}
+              />
+              <input
+                className="flex-1 accent-white"
+                max={100}
+                min={0}
+                onChange={(event) => setEditThreshold(clampPercent(Number(event.target.value)))}
+                type="range"
+                value={editThreshold}
+              />
+            </div>
+          </label>
 
-          <MonoButton aria-label="Review Policy" disabled={!selectedMarket} onClick={() => setStep('review')}>
-            Review Policy
-          </MonoButton>
+          <p className="text-xs italic text-zinc-500">
+            If {selectedMarket?.title ?? '...'} {editOutcome} goes {editDirection} {editThreshold}%
+          </p>
+        </section>
+
+        <section className="flex flex-col gap-3">
+          <SectionHeader text="Action" />
+          {ACTION_OPTIONS.map((option) => {
+            const selected = editAction === option.value
+
+            return (
+              <button
+                key={option.value}
+                className={`cursor-pointer rounded-xl border p-4 text-left transition-colors ${
+                  selected ? 'border-white bg-white/5' : 'border-zinc-800 hover:border-zinc-600'
+                }`}
+                onClick={() => setEditAction(option.value)}
+                type="button"
+              >
+                <p className={`text-sm font-medium ${selected ? 'text-white' : 'text-zinc-300'}`}>{option.title}</p>
+                <p className="mt-1 text-xs text-zinc-500">{option.description}</p>
+              </button>
+            )
+          })}
+        </section>
+
+        {usesTokens ? (
+          <section className="flex flex-col gap-3">
+            <SectionHeader text="Token Settings" />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-2">
+                <span className="text-xs text-zinc-500">Token In</span>
+                <input
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-white focus:outline-none"
+                  onChange={(event) => setEditTokenIn(event.target.value)}
+                  value={editTokenIn}
+                />
+              </label>
+
+              <label className="flex flex-col gap-2">
+                <span className="text-xs text-zinc-500">Amount %</span>
+                <input
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-white focus:outline-none"
+                  max={100}
+                  min={1}
+                  onChange={(event) => setEditAmountPercent(clampPercent(Number(event.target.value), 1, 100))}
+                  type="number"
+                  value={editAmountPercent}
+                />
+              </label>
+
+              {editAction === 'swap_to_stable' ? (
+                <label className="flex flex-col gap-2 sm:col-span-2">
+                  <span className="text-xs text-zinc-500">Token Out</span>
+                  <input
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-white focus:outline-none"
+                    onChange={(event) => setEditTokenOut(event.target.value)}
+                    value={editTokenOut}
+                  />
+                </label>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
+        <section className="flex flex-col gap-3">
+          <SectionHeader text="Policy Name" />
+          <label className="flex flex-col gap-2">
+            <span className="text-sm text-zinc-400">Name this policy</span>
+            <input
+              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2.5 text-sm text-white focus:border-white focus:outline-none"
+              onChange={(event) => setPolicyName(event.target.value)}
+              value={policyName}
+            />
+          </label>
+        </section>
+
+        <div className="flex gap-3">
+          <MonoButton onClick={() => setStep(1)} variant="ghost">← Back</MonoButton>
+          <MonoButton disabled={!selectedMarket} onClick={() => setStep(3)} variant="primary">Review Policy →</MonoButton>
         </div>
-      ) : null}
+      </div>
+    )
+  }
 
-      {draft && step === 'review' ? (
-        <div className="grid gap-4">
-          <div className="rounded-xl border border-zinc-800 bg-black p-4">
-            <p className="text-xs uppercase tracking-[0.2em] text-zinc-500">Review</p>
-            <p className="mt-3 font-medium text-white">{selectedMarket?.title ?? 'Selected market'}</p>
-            <p className="mt-2 text-zinc-300">
-              If {draft.outcome} moves {draft.triggerDirection} {draft.threshold}%, then {draft.action.replaceAll('_', ' ')}
-              {draft.amountPercent ? ` with ${draft.amountPercent}% size` : ''}.
-            </p>
-            <p className="mt-2 text-sm text-zinc-500">
-              {draft.tokenIn ?? 'Default risk asset'} → {draft.tokenOut ?? 'Default stable asset'}
-            </p>
-          </div>
+  return (
+    <div className="flex flex-col gap-4">
+      <SectionHeader text="Review Policy" />
 
-          <div className="flex gap-3">
-            <MonoButton aria-label="Edit Policy" onClick={() => setStep('edit')} variant="ghost">Edit</MonoButton>
-            <MonoButton aria-label="Save Policy" disabled={!selectedMarket} onClick={() => selectedMarket && onSave({ naturalLanguage: input, parsed: draft, market: selectedMarket })}>
-              Save Policy
-            </MonoButton>
+      <div className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
+        {[
+          ['Policy Name', policyName],
+          ['Market', selectedMarket?.title ?? ''],
+          ['Trigger', `${editOutcome} ${editDirection} ${editThreshold}%`],
+          ['Action', actionLabel(editAction)],
+          ...(usesTokens ? [['Token In', editTokenIn]] : []),
+          ...(usesTokens && editAction === 'swap_to_stable' ? [['Token Out', editTokenOut]] : []),
+          ...(usesTokens ? [['Amount', `${editAmountPercent}%`]] : [])
+        ].map(([label, value]) => (
+          <div
+            key={label}
+            className="flex items-center justify-between gap-4 border-b border-zinc-800 py-2 last:border-b-0"
+          >
+            <span className="text-xs text-zinc-500">{label}</span>
+            <span className="text-right font-mono text-sm text-white">{value}</span>
           </div>
-        </div>
-      ) : null}
+        ))}
+      </div>
+
+      <div className="flex gap-3">
+        <MonoButton onClick={() => setStep(2)} variant="ghost">← Edit</MonoButton>
+        <MonoButton onClick={handleSave} variant="primary">Save Policy</MonoButton>
+      </div>
     </div>
   )
 }

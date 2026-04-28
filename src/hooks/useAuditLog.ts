@@ -1,10 +1,9 @@
 import { useMemo } from 'react'
-import { useAuditStore } from '../store/auditStore'
+import { selectEntryByRunId, useAuditStore } from '../store/auditStore'
 
 export function useAuditLog() {
   const entries = useAuditStore((state) => state.entries)
   const addEntry = useAuditStore((state) => state.addEntry)
-  const getEntryByRunId = useAuditStore((state) => state.getEntryByRunId)
 
   const recentEntries = useMemo(() => entries.slice(0, 3), [entries])
 
@@ -12,6 +11,6 @@ export function useAuditLog() {
     entries,
     recentEntries,
     addEntry,
-    getEntryByRunId
+    getEntryByRunId: selectEntryByRunId
   }
 }

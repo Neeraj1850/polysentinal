@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { ANTHROPIC_MODEL, ANTHROPIC_URL, LOCAL_STORAGE_KEYS, TOKEN_LIST } from '../config/constants'
+import { LOCAL_STORAGE_KEYS, TOKEN_LIST } from '../config/constants'
+import { callLLM } from '../api/llm'
 import { usePolicyStore } from '../store/policyStore'
 import type { PolymarketEvent } from '../types/market'
 import type { ActionType, Policy } from '../types/policy'
@@ -63,56 +64,16 @@ function normalizeDraft(input: string, parsed: ParsedPolicyDraft): ParsedPolicyD
   }
 }
 
-function fallbackParse(input: string): ParsedPolicyDraft {
-  const lower = input.toLowerCase()
-  const threshold = Number(lower.match(/(\d{1,3})%/)?.[1] ?? '75')
-  return normalizeDraft(input, {
-    marketKeywords: lower.includes('fed') ? 'Fed cut' : lower.includes('btc') ? 'BTC 100k' : input,
-    outcome: 'Yes',
-    triggerDirection: lower.includes('below') ? 'below' : 'above',
-    threshold,
-    action: lower.includes('pause')
-      ? 'pause_strategy'
-      : lower.includes('alert')
-        ? 'alert_only'
-      : lower.includes('reduce')
-          ? 'reduce_exposure'
-          : 'swap_to_stable',
-    tokenIn: lower.includes('eth') ? 'ETH' : undefined,
-    tokenOut: lower.includes('usdt') ? 'USDT' : lower.includes('dai') ? 'DAI' : lower.includes('usdc') ? 'USDC' : undefined,
-    amountPercent: Number(lower.match(/(\d{1,3})%\s+(?:of|my)/)?.[1] ?? '30')
-  })
-}
-
 async function parseWithClaude(input: string): Promise<ParsedPolicyDraft> {
-  const key = localStorage.getItem(LOCAL_STORAGE_KEYS.anthropic) || import.meta.env.VITE_ANTHROPIC_API_KEY
-  if (!key) return fallbackParse(input)
+  const key = localStorage.getItem('ps_openai_key')
+  if (!key) throw new Error('OpenAI API key not set. Go to Settings.')
   const prompt = `Extract a structured risk policy from this natural language rule.
 Return only JSON matching this schema: { marketKeywords, outcome,
 triggerDirection, threshold, action, tokenIn, tokenOut, amountPercent }.
 Rule: ${input}`
 
-  try {
-    const response = await fetch(ANTHROPIC_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true'
-      },
-      body: JSON.stringify({
-        model: ANTHROPIC_MODEL,
-        max_tokens: 300,
-        messages: [{ role: 'user', content: prompt }]
-      })
-    })
-    const data = (await response.json()) as { content?: Array<{ text?: string }> }
-    const text = data.content?.[0]?.text ?? '{}'
-    return normalizeDraft(input, JSON.parse(extractJson(text)) as ParsedPolicyDraft)
-  } catch {
-    return fallbackParse(input)
-  }
+  const text = await callLLM(prompt)
+  return normalizeDraft(input, JSON.parse(extractJson(text)) as ParsedPolicyDraft)
 }
 
 export function usePolicy() {
@@ -129,7 +90,7 @@ export function usePolicy() {
   }
 
   function savePolicy(input: Omit<Policy, 'id' | 'createdAt'>) {
-    addPolicy({ ...input, id: crypto.randomUUID(), createdAt: Date.now() })
+    addPolicy({ ...input, id: `policy-${Date.now()}`, createdAt: Date.now() })
   }
 
   function evaluatePolicies(markets: PolymarketEvent[]) {

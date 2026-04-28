@@ -1,22 +1,54 @@
-import type { ReactNode } from 'react'
+import type { AuditEntry } from '../../types/audit'
+import { formatRelativeTime } from '../../utils/format'
 
-interface AuditEntryProps {
-  title: string
-  subtitle: string
-  children?: ReactNode
+interface AuditEntryRowProps {
+  entry: AuditEntry
+  isSelected: boolean
+  onClick: () => void
 }
 
-function AuditEntry({ title, subtitle, children }: AuditEntryProps) {
+const OUTCOME_CONFIG = {
+  executed: {
+    label: 'Executed',
+    style: 'bg-white/10 text-white border-white/20'
+  },
+  skipped: {
+    label: 'Skipped',
+    style: 'bg-zinc-900 text-zinc-400 border-zinc-700'
+  },
+  aborted: {
+    label: 'Aborted',
+    style: 'bg-zinc-900 text-zinc-500 border-zinc-700'
+  }
+} as const
+
+function AuditEntryRow({ entry, isSelected, onClick }: AuditEntryRowProps) {
   return (
-    <article className="relative pl-6">
-      <span className="absolute left-0 top-2 h-2.5 w-2.5 rounded-full bg-white" />
-      <div className="rounded-xl border border-zinc-800 bg-black p-4">
-        <p className="font-semibold tracking-tight text-white">{title}</p>
-        <p className="mt-1 text-sm text-zinc-500">{subtitle}</p>
-        {children ? <div className="mt-3 text-sm text-zinc-300">{children}</div> : null}
+    <div
+      className={`flex cursor-pointer items-center justify-between border-b border-[#1a1a1a] px-4 py-3 transition-colors last:border-b-0 ${
+        isSelected ? 'bg-white/5' : 'hover:bg-zinc-900/50'
+      }`}
+      onClick={onClick}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') onClick()
+      }}
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 pr-3">
+        <span className="truncate text-sm font-medium text-white">
+          {entry.policyName}
+        </span>
+        <span className="text-[10px] text-zinc-600">
+          {formatRelativeTime(entry.timestamp)}
+        </span>
       </div>
-    </article>
+
+      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${OUTCOME_CONFIG[entry.outcome].style}`}>
+        {OUTCOME_CONFIG[entry.outcome].label}
+      </span>
+    </div>
   )
 }
 
-export default AuditEntry
+export default AuditEntryRow

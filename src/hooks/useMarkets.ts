@@ -1,64 +1,109 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { fetchWatchlistMarkets, searchMarkets } from '../api/polymarket'
-import { useMarketStore } from '../store/marketStore'
+import { useCallback, useEffect, useRef } from 'react'
+import marketStore from '../store/marketStore'
+import usePolicyStore from '../store/policyStore'
+import { getPriceHistory, refreshMarketPrices } from '../api/polymarket'
 import type { PolymarketEvent } from '../types/market'
+import type { Policy } from '../types/policy'
 
-export function useMarkets() {
-  const [search, setSearch] = useState('')
-  const watchedMarkets = useMarketStore((state) => state.watchedMarkets)
-  const addMarket = useMarketStore((state) => state.addMarket)
-  const removeMarket = useMarketStore((state) => state.removeMarket)
-  const setWatchedMarkets = useMarketStore((state) => state.setWatchedMarkets)
-  const setLastPolledAt = useMarketStore((state) => state.setLastPolledAt)
-  const updatePrices = useMarketStore((state) => state.updatePrices)
+function isHistoryStale(points: { timestamp: number }[] | undefined): boolean {
+  if (!points?.length) return true
+  return Date.now() - points[points.length - 1].timestamp > 10 * 60 * 1000
+}
 
-  const watchlistQuery = useQuery({
-    queryKey: ['markets', 'watchlist'],
-    queryFn: fetchWatchlistMarkets,
-    refetchInterval: 30_000
-  })
-
-  const searchQuery = useQuery({
-    queryKey: ['markets', 'search', search],
-    queryFn: () => searchMarkets(search),
-    enabled: search.trim().length > 1
-  })
+export default function useMarkets() {
+  const watchedMarkets = marketStore((state) => state.watchedMarkets)
+  const priceHistory = marketStore((state) => state.priceHistory)
+  const lastPolledAt = marketStore((state) => state.lastPolledAt)
+  const isPolling = marketStore((state) => state.isPolling)
+  const breachedPolicyIds = marketStore((state) => state.breachedPolicyIds)
+  const updatePrices = marketStore((state) => state.updatePrices)
+  const updateHistory = marketStore((state) => state.updateHistory)
+  const setPolling = marketStore((state) => state.setPolling)
+  const addBreachedPolicy = marketStore((state) => state.addBreachedPolicy)
+  const removeBreachedPolicy = marketStore((state) => state.removeBreachedPolicy)
+  const policies = usePolicyStore((state) => state.policies)
+  const policiesRef = useRef(policies)
+  const historyRef = useRef(priceHistory)
+  const breachedPolicyIdsRef = useRef(breachedPolicyIds)
 
   useEffect(() => {
-    if (!watchlistQuery.data) return
-    setWatchedMarkets(watchlistQuery.data)
-    setLastPolledAt(Date.now())
-  }, [setLastPolledAt, setWatchedMarkets, watchlistQuery.data])
+    policiesRef.current = policies
+  }, [policies])
 
-  const searchResults = useMemo<PolymarketEvent[]>(() => {
-    if (search.trim().length < 2) return []
-    return searchQuery.data ?? []
-  }, [search, searchQuery.data])
+  useEffect(() => {
+    historyRef.current = priceHistory
+  }, [priceHistory])
 
-  function toggleWatch(market: PolymarketEvent) {
-    const isWatched = watchedMarkets.some((item) => item.id === market.id)
-    if (isWatched) removeMarket(market.id)
-    else addMarket(market)
-  }
+  useEffect(() => {
+    breachedPolicyIdsRef.current = breachedPolicyIds
+  }, [breachedPolicyIds])
 
-  function simulateTrigger(marketId: string, probability: number) {
-    const market = watchedMarkets.find((item) => item.id === marketId)
-    const yesOutcome = market?.outcomes.find((outcome) => outcome.title === 'Yes')
-    const noOutcome = market?.outcomes.find((outcome) => outcome.title === 'No')
-    if (!yesOutcome || !noOutcome) return
-    updatePrices(marketId, { [yesOutcome.id]: probability, [noOutcome.id]: 1 - probability })
-  }
+  const evaluatePolicies = useCallback(
+    (markets: PolymarketEvent[], activePolicies: Policy[]) => {
+      activePolicies.forEach((policy) => {
+        if (policy.status !== 'active') return
 
-  return {
-    watchedMarkets,
-    search,
-    setSearch,
-    searchResults,
-    isLoading: watchlistQuery.isPending,
-    isSearching: searchQuery.isFetching,
-    toggleWatch,
-    simulateTrigger,
-    refetchWatchlist: watchlistQuery.refetch
-  }
+        const market = markets.find((item) => item.id === policy.marketId)
+        const outcome = market?.outcomes.find((item) => item.title === policy.outcome)
+        if (!market || !outcome) return
+
+        const now = Date.now()
+        usePolicyStore.getState().setLastEvaluated(policy.id, now)
+
+        const currentPrice = outcome.price * 100
+        const breached =
+          policy.triggerDirection === 'above'
+            ? currentPrice > policy.threshold
+            : currentPrice < policy.threshold
+
+        if (breached) {
+          if (!breachedPolicyIdsRef.current.includes(policy.id)) {
+            usePolicyStore.getState().setLastTriggered(policy.id, now)
+          }
+          addBreachedPolicy(policy.id)
+        } else {
+          removeBreachedPolicy(policy.id)
+        }
+      })
+    },
+    [addBreachedPolicy, removeBreachedPolicy]
+  )
+
+  const fetchAndEvaluate = useCallback(async () => {
+    setPolling(true)
+
+    try {
+      const currentMarkets = marketStore.getState().watchedMarkets
+      const updated = await refreshMarketPrices(currentMarkets)
+      updatePrices(updated)
+
+      updated.forEach((market) => {
+        const yesOutcome = market.outcomes.find((outcome) => outcome.title === 'Yes')
+        if (!yesOutcome || !isHistoryStale(historyRef.current[yesOutcome.id])) return
+
+        void getPriceHistory(yesOutcome.id)
+          .then((points) => {
+            updateHistory(yesOutcome.id, points)
+          })
+          .catch((error) => {
+            console.error('Failed to update price history', error)
+          })
+      })
+
+      evaluatePolicies(updated, policiesRef.current)
+    } finally {
+      setPolling(false)
+    }
+  }, [evaluatePolicies, setPolling, updateHistory, updatePrices])
+
+  useEffect(() => {
+    void fetchAndEvaluate()
+    const interval = window.setInterval(() => void fetchAndEvaluate(), 30_000)
+
+    return () => window.clearInterval(interval)
+  }, [fetchAndEvaluate])
+
+  return { watchedMarkets, isPolling, lastPolledAt, breachedPolicyIds }
 }
+
+export { useMarkets }

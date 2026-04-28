@@ -1,42 +1,106 @@
-import * as Dialog from '@radix-ui/react-dialog'
+import type { AgentVerdict } from '../../types/agent'
+import type { SimulationResult } from '../../types/execution'
+import LoadingDots from '../shared/LoadingDots'
 import MonoButton from '../shared/MonoButton'
 import SimulationCard from './SimulationCard'
-import type { SimulationResult } from '../../types/execution'
 
 interface TxConfirmModalProps {
-  open: boolean
-  isSubmitting: boolean
-  simulation?: SimulationResult
-  onOpenChange: (open: boolean) => void
+  simulation: SimulationResult
+  verdict: AgentVerdict
   onConfirm: () => void
+  onCancel: () => void
+  isExecuting: boolean
+  error?: string | null
 }
 
 function TxConfirmModal({
-  open,
-  isSubmitting,
   simulation,
-  onOpenChange,
-  onConfirm
+  verdict,
+  onConfirm,
+  onCancel,
+  isExecuting,
+  error
 }: TxConfirmModalProps) {
   return (
-    <Dialog.Root onOpenChange={onOpenChange} open={open}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/80" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 w-[min(520px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-zinc-800 bg-surface p-6">
-          <Dialog.Title className="font-semibold tracking-tight text-white">Approve & Execute</Dialog.Title>
-          {simulation ? <div className="mt-4"><SimulationCard simulation={simulation} /></div> : null}
-          <p className="mt-4 text-sm text-zinc-400">
-            Sign and send the transaction when you are ready. Review route validity, price impact, and slippage before continuing.
-          </p>
-          <div className="mt-6 flex justify-end gap-3">
-            <MonoButton onClick={() => onOpenChange(false)} variant="ghost">Cancel</MonoButton>
-            <MonoButton disabled={isSubmitting} onClick={onConfirm}>
-              {isSubmitting ? 'Sending…' : 'Sign & Send'}
-            </MonoButton>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+      <div className="flex w-full max-w-md flex-col gap-5 rounded-2xl border border-[#1a1a1a] bg-[#0a0a0a] p-6 shadow-2xl">
+        <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-base font-semibold text-white">
+              Confirm Transaction
+            </h2>
+            <p className="text-xs text-zinc-500">
+              Review the swap before signing
+            </p>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          <button
+            className="text-lg leading-none text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-40"
+            disabled={isExecuting}
+            onClick={onCancel}
+            type="button"
+          >
+            ✕
+          </button>
+        </div>
+
+        <SimulationCard compact={false} simulation={simulation} />
+
+        <div className="flex flex-col gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3">
+          <span className="text-[10px] uppercase tracking-widest text-zinc-500">
+            Risk Agent Verdict
+          </span>
+          <p className="text-xs leading-relaxed text-zinc-300">
+            {verdict.reasoning}
+          </p>
+          <div className="mt-1 flex items-center gap-3">
+            <span className="text-[10px] text-zinc-600">
+              Confidence: {Math.round(verdict.confidence * 100)}%
+            </span>
+            <span className="text-[10px] text-zinc-600">·</span>
+            <span className="text-[10px] capitalize text-zinc-600">
+              Urgency: {verdict.urgency}
+            </span>
+          </div>
+        </div>
+
+        {error ? (
+          <div className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-400">
+            {error}
+          </div>
+        ) : null}
+
+        <p className="text-[10px] leading-relaxed text-zinc-700">
+          This transaction will be signed by your connected wallet and executed
+          on Base mainnet. This action cannot be undone. PolySentinel does not
+          custody funds or guarantee execution.
+        </p>
+
+        <div className="flex gap-3">
+          <MonoButton
+            className="flex-1"
+            disabled={isExecuting}
+            onClick={onCancel}
+            variant="ghost"
+          >
+            Cancel
+          </MonoButton>
+          <MonoButton
+            className="flex-1"
+            disabled={isExecuting}
+            onClick={onConfirm}
+            variant="primary"
+          >
+            {isExecuting ? (
+              <span className="flex items-center justify-center gap-2">
+                <LoadingDots /> Executing...
+              </span>
+            ) : (
+              'Sign & Send'
+            )}
+          </MonoButton>
+        </div>
+      </div>
+    </div>
   )
 }
 

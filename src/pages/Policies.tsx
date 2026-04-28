@@ -2,56 +2,35 @@ import { useState } from 'react'
 import PolicyBuilder from '../components/policy/PolicyBuilder'
 import PolicyList from '../components/policy/PolicyList'
 import SectionHeader from '../components/shared/SectionHeader'
-import { usePolicy } from '../hooks/usePolicy'
 
 function Policies() {
-  const [isParsing, setIsParsing] = useState(false)
-  const { policies, deletePolicy, parsePolicy, savePolicy, setPolicyStatus, updatePolicy } = usePolicy()
-
-  async function handleParse(input: string) {
-    setIsParsing(true)
-    try {
-      return await parsePolicy(input)
-    } finally {
-      setIsParsing(false)
-    }
-  }
+  const [showBuilder, setShowBuilder] = useState(false)
+  const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null)
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <SectionHeader
-        description="Create, review, and manage the risk rules that watch your prediction markets."
-        title="Risk Policies"
-      />
-
+    <div className="mx-auto flex max-w-3xl flex-col gap-8">
       <PolicyList
-        onDelete={deletePolicy}
-        onRename={(policyId, name) => updatePolicy(policyId, { name })}
-        onToggleStatus={(policy) => setPolicyStatus(policy.id, policy.status === 'paused' ? 'active' : 'paused')}
-        policies={policies}
+        editingPolicyId={editingPolicyId}
+        onCreateNew={() => setShowBuilder(true)}
+        onEdit={(id) => {
+          setEditingPolicyId(id)
+          setShowBuilder(true)
+        }}
       />
 
-      <SectionHeader title="Create Policy" />
-      <PolicyBuilder
-        isParsing={isParsing}
-        onParse={handleParse}
-        onSave={({ naturalLanguage, parsed, market }) =>
-          savePolicy({
-            action: parsed.action,
-            amountPercent: parsed.amountPercent,
-            marketId: market.id,
-            marketTitle: market.title,
-            name: `${market.title.slice(0, 40)} Guardrail`,
-            naturalLanguage,
-            outcome: parsed.outcome,
-            status: 'active',
-            threshold: parsed.threshold,
-            tokenIn: parsed.tokenIn,
-            tokenOut: parsed.tokenOut,
-            triggerDirection: parsed.triggerDirection
-          })
-        }
-      />
+      {showBuilder ? (
+        <div className="border-t border-[#1a1a1a] pt-8">
+          <SectionHeader text="Create New Policy" />
+          <div className="mt-4">
+            <PolicyBuilder
+              onComplete={() => {
+                setShowBuilder(false)
+                setEditingPolicyId(null)
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
